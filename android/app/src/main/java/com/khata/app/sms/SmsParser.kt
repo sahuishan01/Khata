@@ -272,7 +272,7 @@ object SmsParser {
             bank = bank,
             payee = payee,
             refNo = refNo,
-            isTransfer = CardTransfers.isRepayment(cleanBody, direction),
+            isTransfer = false,
         )
     }
 }

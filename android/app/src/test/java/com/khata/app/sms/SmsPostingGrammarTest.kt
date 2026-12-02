@@ -72,7 +72,7 @@ class SmsPostingGrammarTest {
         assertEquals("CRED Club", funding.payee)
         assertEquals(funding.amount, credit.amount, 0.0)
         assertEquals("credit", credit.direction)
-        assertTrue(credit.isTransfer)
+        assertFalse(credit.isTransfer)
     }
 
     @Test fun rescanningAMissedPostingCreatesOneStableRowAndPreservesEdits() = runBlocking {

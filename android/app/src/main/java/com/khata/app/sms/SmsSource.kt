@@ -43,6 +43,10 @@ data class SmsSource(
         private val balance = Regex("(?i)\\b(?:avl\\.?|avail(?:able)?|closing|clear)?\\s*bal(?:ance)?\\.?\\s*[:=-]?\\s*(?:rs\\.?|inr|₹)?\\s*[0-9,]+(?:\\.[0-9]{1,2})?")
         private val clock = Regex("(?<![0-9])(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?(?![0-9])")
 
+        private val cardExcluded = Regex("(?i)\\b(REFUND|REVERSAL|REVERSED|CASHBACK|CHARGEBACK|FEE|FEES|CHARGE|CHARGES|INTEREST|INSURANCE|FAILED|DECLINED|UNSUCCESSFUL)\\b|PAYMENT DUE|DUE DATE|WILL BE|SCHEDULED|DEBIT CARD")
+        private val cardReceived = Regex("(?i)\\bPAYMENT\\b.*\\b(RECEIVED|CREDITED|ACKNOWLEDGED|SETTLED|SETTLEMENT)\\b|\\b(RECEIVED|CREDITED)\\b.*\\bPAYMENT\\b|\\bTHANK YOU FOR (PAYING|YOUR PAYMENT)\\b")
+        private val cardWord = Regex("(?i)\\b(CREDIT CARD|CREDITCARD|CC|CARD)\\b")
+
         fun from(body: String, timestamp: Long, queuedAt: Long, direction: String? = null, bank: String? = null): SmsSource {
             val resolved = SmsDates.resolution(body, timestamp, queuedAt)
             val normalized = body.trim().replace(Regex("\\s+"), " ").lowercase(Locale.ROOT)
@@ -52,7 +56,8 @@ data class SmsSource(
             // Require an account plus a changing balance or an explicit transaction date/time.
             val anchored = account.containsMatchIn(body) && (balance.containsMatchIn(body) ||
                 (resolved.source == "body" && clock.containsMatchIn(body)))
-            val cardCredit = direction == "credit" && CardTransfers.isRepayment(body, direction)
+            val cardCredit = direction == "credit" && !cardExcluded.containsMatchIn(body) &&
+                cardWord.containsMatchIn(body) && cardReceived.containsMatchIn(body)
             val role = if (cardCredit) {
                 if (Regex("(?i)\\b(received|acknowledged)\\b").containsMatchIn(body)) "card_receipt" else "card_confirmation"
             } else null

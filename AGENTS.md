@@ -30,7 +30,15 @@ Before changing the version number, verify the previous build through GitHub CLI
 
 After verifying the previous build succeeded, auto-update the version number stored here and create the next release tag. The current version is defined by the latest git tag matching `v*`.
 
-Current release version: `v0.45.43` (pending CI).
+Current release version: `v0.45.44` (pending CI).
+
+`v0.45.44` fixes `create_txn` SQL parameter binding, excludes investment categories
+consistently across `get_analysis`/`get_analytics_detail`/`get_analytics_highlights`,
+fixes `get_analytics_explore` `dimension=net` to subtract debits, introduces the
+`classified_transactions` SQL view (`0041_classified_transactions_view.sql`) with shared
+`fetch_ledger_totals`, unifies DB transfer classification (`user_accounts`, `SELF TRANSFER`,
+`category='Transfer'`, statement CC settlements) with `create_account` backfill, and
+removes the duplicate `CardTransfers.kt` classifier on Android.
 
 `v0.45.43` fixes credit card statement detection (`strong_cc`) when closing balance
 summary text exists, parses negative/parenthesized amounts and card payment narrations

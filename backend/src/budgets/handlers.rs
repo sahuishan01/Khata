@@ -83,10 +83,8 @@ pub async fn budget_status(
     let mut result = Vec::new();
     for b in &budgets {
         let spent: (f64,) = sqlx::query_as(
-            r#"SELECT COALESCE(SUM(amount), 0)::float8 FROM transactions
-               WHERE user_id = $1 AND category = $2 AND direction = 'debit'
-                 AND NOT deleted AND NOT is_transfer
-               AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')
+            r#"SELECT COALESCE(SUM(amount), 0)::float8 FROM classified_transactions
+               WHERE user_id = $1 AND category = $2 AND effective_type = 'expense'
                  AND value_date >= date_trunc('month', CURRENT_DATE)
                  AND value_date < date_trunc('month', CURRENT_DATE) + INTERVAL '1 month'"#,
         )

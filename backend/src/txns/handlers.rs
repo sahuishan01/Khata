@@ -124,6 +124,24 @@ pub async fn restore_duplicate(
     Ok(Json(serde_json::json!({"message":"Transaction restored"})))
 }
 
+async fn fetch_ledger_totals(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    user_id: Uuid,
+) -> Result<(f64, f64, f64, i64), AppError> {
+    let row = sqlx::query_as::<_, (f64, f64, f64, i64)>(
+        r#"SELECT
+             COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'), 0)::float8,
+             COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'), 0)::float8,
+             COALESCE(SUM(amount) FILTER (WHERE effective_type = 'investment'), 0)::float8,
+             COUNT(*) FILTER (WHERE effective_type <> 'transfer')::bigint
+           FROM classified_transactions WHERE user_id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok(row)
+}
+
 pub async fn get_dashboard(
     State(state): State<AppState>,
     CurrentUser(user_id): CurrentUser,
@@ -131,23 +149,14 @@ pub async fn get_dashboard(
     let mut tx = state.db.begin().await?;
     crate::db::set_current_user(&mut *tx, user_id).await?;
 
-    let (total_spent, total_earned, total_invested): (f64, f64, f64) = sqlx::query_as(
-        r#"SELECT
-             COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')),  0)::float8,
-             COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer), 0)::float8,
-             COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')), 0)::float8
-           FROM transactions WHERE user_id = $1 AND NOT deleted"#,
-    )
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (total_spent, total_earned, total_invested, _) = fetch_ledger_totals(&mut tx, user_id).await?;
 
     let monthly = sqlx::query_as::<_, MonthBucket>(
         r#"SELECT
              to_char(value_date, 'YYYY-MM') AS month,
-             COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')),  0)::float8 AS spent,
-             COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer), 0)::float8 AS earned
-           FROM transactions WHERE user_id = $1 AND NOT deleted
+             COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'), 0)::float8 AS spent,
+             COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'), 0)::float8 AS earned
+           FROM classified_transactions WHERE user_id = $1
            GROUP BY month ORDER BY month DESC LIMIT 12"#,
     )
     .bind(user_id)
@@ -156,8 +165,8 @@ pub async fn get_dashboard(
 
     let top_debits = sqlx::query_as::<_, TopMerchant>(
         r#"SELECT description, SUM(amount)::float8 AS total
-           FROM transactions
-            WHERE user_id = $1 AND NOT deleted AND direction = 'debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')
+           FROM classified_transactions
+           WHERE user_id = $1 AND effective_type = 'expense'
            GROUP BY description ORDER BY total DESC LIMIT 10"#,
     )
     .bind(user_id)
@@ -183,24 +192,14 @@ pub async fn get_analysis(
     let mut tx = state.db.begin().await?;
     crate::db::set_current_user(&mut *tx, user_id).await?;
 
-    // Total spent/earned/invested for savings rate
-    let (total_spent, total_earned, total_invested, total_txns): (f64, f64, f64, i64) = sqlx::query_as(
-        r#"SELECT
-             COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')),  0)::float8,
-             COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer), 0)::float8,
-             COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')), 0)::float8,
-             COUNT(*) FILTER (WHERE NOT is_transfer)::bigint
-           FROM transactions WHERE user_id = $1 AND NOT deleted"#,
-    )
-    .bind(user_id)
-    .fetch_one(&mut *tx)
-    .await?;
+    let (total_spent, total_earned, total_invested, total_txns) =
+        fetch_ledger_totals(&mut tx, user_id).await?;
 
     // Category breakdown (debits only — spending categories)
     let cat_rows: Vec<(String, f64, i64)> = sqlx::query_as(
         r#"SELECT category, SUM(amount)::float8, COUNT(*)::bigint
-           FROM transactions
-            WHERE user_id = $1 AND NOT deleted AND direction = 'debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')
+           FROM classified_transactions
+           WHERE user_id = $1 AND effective_type = 'expense'
            GROUP BY category
            ORDER BY SUM(amount) DESC"#,
     )
@@ -218,9 +217,9 @@ pub async fn get_analysis(
         })
         .collect();
 
-    // Average daily spend (days with at least one debit)
+    // Average daily spend (days with at least one non-investment debit)
     let (active_days,): (i64,) = sqlx::query_as(
-        "SELECT COUNT(DISTINCT value_date)::bigint FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer"
+        "SELECT COUNT(DISTINCT value_date)::bigint FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense'"
     )
     .bind(user_id)
     .fetch_one(&mut *tx)
@@ -237,14 +236,12 @@ pub async fn get_analysis(
         r#"SELECT
              COALESCE(SUM(amount) FILTER (
                WHERE value_date >= date_trunc('month', CURRENT_DATE)
-                 AND NOT is_transfer
              ), 0)::float8,
              COALESCE(SUM(amount) FILTER (
                WHERE value_date >= date_trunc('month', CURRENT_DATE) - INTERVAL '1 month'
                  AND value_date  < date_trunc('month', CURRENT_DATE)
-                 AND NOT is_transfer
              ), 0)::float8
-           FROM transactions WHERE user_id = $1 AND NOT deleted AND direction = 'debit'"#,
+           FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense'"#,
     )
     .bind(user_id)
     .fetch_one(&mut *tx)
@@ -261,8 +258,8 @@ pub async fn get_analysis(
         r#"SELECT id, txn_date, value_date, description,
                   amount::float8, direction, balance::float8, bank, bank_ref, category, is_transfer, notes, version,
                   rev, base_rev, deleted, updated_at, client_id, sms_source
-           FROM transactions
-            WHERE user_id = $1 AND NOT deleted AND direction = 'debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')
+           FROM classified_transactions
+           WHERE user_id = $1 AND effective_type = 'expense'
            ORDER BY amount DESC LIMIT 1"#,
     )
     .bind(user_id)
@@ -306,13 +303,16 @@ pub async fn get_analytics_explore(
         _ => "category",
     };
 
-    let dim_where = match params.dimension.as_deref() {
-        Some("earned") => "AND direction = 'credit' AND NOT is_transfer".to_string(),
-        Some("net") => "AND NOT is_transfer".to_string(),
-        _ => "AND direction = 'debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')".to_string(),
+    let (agg_expr, dim_where) = match params.dimension.as_deref() {
+        Some("earned") => ("SUM(amount)::float8", "AND effective_type = 'income'"),
+        Some("net") => (
+            "SUM(CASE WHEN effective_type = 'income' THEN amount ELSE -amount END)::float8",
+            "AND effective_type IN ('income', 'expense')",
+        ),
+        _ => ("SUM(amount)::float8", "AND effective_type = 'expense'"),
     };
 
-    let mut wheres = vec!["user_id = $1".to_string(), "NOT deleted".to_string()];
+    let mut wheres = vec!["user_id = $1".to_string()];
     let mut bind_idx = 2;
 
     if let Some(ref from) = params.from {
@@ -342,10 +342,10 @@ pub async fn get_analytics_explore(
     let where_clause = wheres.join(" AND ");
 
     let sql = format!(
-        "SELECT {} AS label, SUM(amount)::float8 AS value \
-         FROM transactions WHERE {} {} \
+        "SELECT {} AS label, {} AS value \
+         FROM classified_transactions WHERE {} {} \
          GROUP BY label ORDER BY value DESC LIMIT 20",
-        group_col, where_clause, dim_where
+        group_col, agg_expr, where_clause, dim_where
     );
 
     let mut q = sqlx::query_as::<_, (String, f64)>(&sql);
@@ -409,7 +409,7 @@ pub async fn get_analytics_detail(
     let mut tx = state.db.begin().await?;
     crate::db::set_current_user(&mut *tx, user_id).await?;
 
-    let mut wheres = vec!["user_id = $1".to_string(), "NOT deleted".to_string()];
+    let mut wheres = vec!["user_id = $1".to_string()];
     let mut bind_idx = 2;
     if let Some(ref cat) = params.category {
         wheres.push(format!("category = ${}", bind_idx)); bind_idx += 1;
@@ -422,28 +422,28 @@ pub async fn get_analytics_detail(
     }
     let w = wheres.join(" AND ");
 
-    let sql = format!("SELECT COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer),0)::float8, COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer),0)::float8, COUNT(*) FILTER (WHERE NOT is_transfer)::bigint FROM transactions WHERE {}", w);
+    let sql = format!("SELECT COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'),0)::float8, COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'),0)::float8, COUNT(*) FILTER (WHERE effective_type <> 'transfer')::bigint FROM classified_transactions WHERE {}", w);
     let mut q = sqlx::query_as::<_, (f64, f64, i64)>(&sql).bind(user_id);
     if let Some(ref v) = params.category { q = q.bind(v); }
     if let Some(ref v) = params.month { q = q.bind(v); }
     if let Some(ref v) = params.payee { q = q.bind(v); }
     let (total_spent, total_earned, txn_count): (f64, f64, i64) = q.fetch_one(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
-    let sql = format!("SELECT to_char(value_date, 'YYYY-MM') AS month, COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer),0)::float8 AS spent, COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer),0)::float8 AS earned FROM transactions WHERE {} GROUP BY month ORDER BY month DESC LIMIT 12", w);
+    let sql = format!("SELECT to_char(value_date, 'YYYY-MM') AS month, COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'),0)::float8 AS spent, COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'),0)::float8 AS earned FROM classified_transactions WHERE {} GROUP BY month ORDER BY month DESC LIMIT 12", w);
     let mut q = sqlx::query_as::<_, MonthBucket>(&sql).bind(user_id);
     if let Some(ref v) = params.category { q = q.bind(v); }
     if let Some(ref v) = params.month { q = q.bind(v); }
     if let Some(ref v) = params.payee { q = q.bind(v); }
     let trend: Vec<MonthBucket> = q.fetch_all(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
-    let sql = format!("SELECT description, SUM(amount)::float8 AS total FROM transactions WHERE {} AND direction='debit' AND NOT is_transfer GROUP BY description ORDER BY total DESC LIMIT 10", w);
+    let sql = format!("SELECT description, SUM(amount)::float8 AS total FROM classified_transactions WHERE {} AND effective_type = 'expense' GROUP BY description ORDER BY total DESC LIMIT 10", w);
     let mut q = sqlx::query_as::<_, TopMerchant>(&sql).bind(user_id);
     if let Some(ref v) = params.category { q = q.bind(v); }
     if let Some(ref v) = params.month { q = q.bind(v); }
     if let Some(ref v) = params.payee { q = q.bind(v); }
     let top_payees: Vec<TopMerchant> = q.fetch_all(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
-    let sql = format!("SELECT category, SUM(amount)::float8 AS amount, COUNT(*)::bigint AS txn_count, 0.0::float8 AS pct FROM transactions WHERE {} AND direction='debit' AND NOT is_transfer GROUP BY category ORDER BY amount DESC LIMIT 10", w);
+    let sql = format!("SELECT category, SUM(amount)::float8 AS amount, COUNT(*)::bigint AS txn_count, 0.0::float8 AS pct FROM classified_transactions WHERE {} AND effective_type = 'expense' GROUP BY category ORDER BY amount DESC LIMIT 10", w);
     let mut q = sqlx::query_as::<_, CategoryBucket>(&sql).bind(user_id);
     if let Some(ref v) = params.category { q = q.bind(v); }
     if let Some(ref v) = params.month { q = q.bind(v); }
@@ -462,39 +462,39 @@ pub async fn get_analytics_highlights(
     crate::db::set_current_user(&mut *tx, user_id).await?;
 
     let highest_earning_month: Option<(String, f64)> = sqlx::query_as(
-        "SELECT to_char(value_date, 'YYYY-MM') AS month, SUM(amount)::float8 FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='credit' AND NOT is_transfer GROUP BY month ORDER BY SUM(amount) DESC LIMIT 1"
+        "SELECT to_char(value_date, 'YYYY-MM') AS month, SUM(amount)::float8 FROM classified_transactions WHERE user_id = $1 AND effective_type = 'income' GROUP BY month ORDER BY SUM(amount) DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let highest_spending_month: Option<(String, f64)> = sqlx::query_as(
-        "SELECT to_char(value_date, 'YYYY-MM') AS month, SUM(amount)::float8 FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type='investment') GROUP BY month ORDER BY SUM(amount) DESC LIMIT 1"
+        "SELECT to_char(value_date, 'YYYY-MM') AS month, SUM(amount)::float8 FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense' GROUP BY month ORDER BY SUM(amount) DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let biggest_expense: Option<TxnRow> = sqlx::query_as(
-        "SELECT id, txn_date, value_date, description, amount::float8, direction, balance::float8, bank, bank_ref, category, is_transfer, notes, version, rev, base_rev, deleted, updated_at, client_id, sms_source FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer ORDER BY amount DESC LIMIT 1"
+        "SELECT id, txn_date, value_date, description, amount::float8, direction, balance::float8, bank, bank_ref, category, is_transfer, notes, version, rev, base_rev, deleted, updated_at, client_id, sms_source FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense' ORDER BY amount DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let biggest_income: Option<TxnRow> = sqlx::query_as(
-        "SELECT id, txn_date, value_date, description, amount::float8, direction, balance::float8, bank, bank_ref, category, is_transfer, notes, version, rev, base_rev, deleted, updated_at, client_id, sms_source FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='credit' AND NOT is_transfer ORDER BY amount DESC LIMIT 1"
+        "SELECT id, txn_date, value_date, description, amount::float8, direction, balance::float8, bank, bank_ref, category, is_transfer, notes, version, rev, base_rev, deleted, updated_at, client_id, sms_source FROM classified_transactions WHERE user_id = $1 AND effective_type = 'income' ORDER BY amount DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let top_payee: Option<(String, f64)> = sqlx::query_as(
-        "SELECT description, SUM(amount)::float8 FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer GROUP BY description ORDER BY SUM(amount) DESC LIMIT 1"
+        "SELECT description, SUM(amount)::float8 FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense' GROUP BY description ORDER BY SUM(amount) DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let most_frequent_payee: Option<(String, i64)> = sqlx::query_as(
-        "SELECT description, COUNT(*)::bigint FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer GROUP BY description ORDER BY COUNT(*) DESC LIMIT 1"
+        "SELECT description, COUNT(*)::bigint FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense' GROUP BY description ORDER BY COUNT(*) DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let top_category: Option<(String, f64, i64)> = sqlx::query_as(
-        "SELECT category, SUM(amount)::float8, COUNT(*)::bigint FROM transactions WHERE user_id = $1 AND NOT deleted AND direction='debit' AND NOT is_transfer GROUP BY category ORDER BY SUM(amount) DESC LIMIT 1"
+        "SELECT category, SUM(amount)::float8, COUNT(*)::bigint FROM classified_transactions WHERE user_id = $1 AND effective_type = 'expense' GROUP BY category ORDER BY SUM(amount) DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     let best_savings_month: Option<(String, f64)> = sqlx::query_as(
         "SELECT to_char(value_date, 'YYYY-MM') AS month, \
-         (COALESCE(SUM(amount) FILTER (WHERE direction='credit'),0) - \
-          COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer),0))::float8 / \
-         NULLIF(SUM(amount) FILTER (WHERE direction='credit'),0) * 100.0 AS savings_rate \
-         FROM transactions WHERE user_id = $1 AND NOT deleted AND NOT is_transfer GROUP BY month HAVING COALESCE(SUM(amount) FILTER (WHERE direction='credit'),0) > 0 ORDER BY savings_rate DESC LIMIT 1"
+         (COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'),0) - \
+          COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'),0))::float8 / \
+         NULLIF(SUM(amount) FILTER (WHERE effective_type = 'income'),0) * 100.0 AS savings_rate \
+         FROM classified_transactions WHERE user_id = $1 AND effective_type <> 'transfer' GROUP BY month HAVING COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'),0) > 0 ORDER BY savings_rate DESC LIMIT 1"
     ).bind(user_id).fetch_optional(&mut *tx).await.map_err(|e| AppError::BadRequest("Query failed".into()))?;
 
     tx.commit().await?;
@@ -841,7 +841,7 @@ pub async fn create_txn(
         r#"INSERT INTO transactions
            (user_id, bank, account_label, txn_date, value_date, description, raw_description,
             amount, direction, category, bank_ref, notes, version, fingerprint)
-           VALUES ($1, 'Manual', 'Manual', $2, $3, $4, $4, $5, $6, $7, $8, $9, gen_random_uuid()::text)
+           VALUES ($1, 'Manual', 'Manual', $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, gen_random_uuid()::text)
             RETURNING id, txn_date, value_date, description,
                       amount::float8, direction, balance::float8, bank, bank_ref, category,
                       is_transfer, notes, version,
@@ -874,12 +874,12 @@ pub async fn get_account_balances(
 
     let rows = sqlx::query_as::<_, AccountBalance>(
         r#"SELECT bank, account_label,
-                  COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')), 0)::float8 AS total_spent,
-                  COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer), 0)::float8 AS total_earned,
-                  COALESCE(SUM(amount) FILTER (WHERE direction='credit' AND NOT is_transfer), 0)::float8
-                    - COALESCE(SUM(amount) FILTER (WHERE direction='debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')), 0)::float8 AS balance,
-                  COUNT(*) FILTER (WHERE NOT is_transfer)::bigint AS txn_count
-           FROM transactions WHERE user_id = $1 AND NOT deleted
+                  COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'), 0)::float8 AS total_spent,
+                  COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'), 0)::float8 AS total_earned,
+                  COALESCE(SUM(amount) FILTER (WHERE effective_type = 'income'), 0)::float8
+                    - COALESCE(SUM(amount) FILTER (WHERE effective_type = 'expense'), 0)::float8 AS balance,
+                  COUNT(*) FILTER (WHERE effective_type <> 'transfer')::bigint AS txn_count
+           FROM classified_transactions WHERE user_id = $1
            GROUP BY bank, account_label ORDER BY bank"#,
     )
     .bind(user_id)
@@ -903,8 +903,8 @@ pub async fn get_recurring(
                   (SUM(amount) / COUNT(*))::float8 AS avg_amount,
                   COUNT(DISTINCT to_char(value_date, 'YYYY-MM'))::bigint AS months_active,
                   category
-           FROM transactions
-            WHERE user_id = $1 AND NOT deleted AND direction = 'debit' AND NOT is_transfer AND category NOT IN (SELECT name FROM categories WHERE user_id = $1 AND txn_type = 'investment')
+           FROM classified_transactions
+           WHERE user_id = $1 AND effective_type = 'expense'
            GROUP BY description, category
            HAVING COUNT(DISTINCT to_char(value_date, 'YYYY-MM')) >= 2
            ORDER BY months_active DESC
@@ -1262,4 +1262,97 @@ pub async fn sync_resolve(
     finish_sync_revisions(&mut tx, user_id, &mut accepted).await?;
     tx.commit().await?;
     Ok(Json(accepted))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::{app_state, seed_txn, seed_user};
+    use sqlx::PgPool;
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn create_txn_inserts_manual_transaction(pool: PgPool) {
+        let uid = seed_user(&pool).await;
+        let Json(created) = create_txn(
+            State(app_state(&pool)),
+            CurrentUser(uid),
+            Json(CreateTxnReq {
+                txn_date: "2026-11-15".into(),
+                value_date: "2026-11-15".into(),
+                description: "Coffee".into(),
+                amount: 250.0,
+                direction: "debit".into(),
+                category: "Food & Dining".into(),
+                bank_ref: Some("REF1".into()),
+                notes: Some("Morning".into()),
+            }),
+        )
+        .await
+        .expect("create_txn should succeed");
+
+        assert_eq!(created.bank, "Manual");
+        assert_eq!(created.description, "Coffee");
+        assert!((created.amount - 250.0).abs() < 0.001);
+        assert_eq!(created.version, 1);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn analytics_exclude_investments_and_explore_net_subtracts_debits(pool: PgPool) {
+        let uid = seed_user(&pool).await;
+        let today = chrono::Utc::now().date_naive();
+        let yesterday = today - chrono::Duration::days(1);
+
+        sqlx::query("INSERT INTO categories (user_id, name, txn_type) VALUES ($1, 'Mutual Funds', 'investment')")
+            .bind(uid)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        seed_txn(&pool, uid, "HDFC", "SALARY", "credit", 5000.0, today, "Salary").await;
+        seed_txn(&pool, uid, "HDFC", "GROCERIES", "debit", 1000.0, today, "Food & Dining").await;
+        seed_txn(&pool, uid, "HDFC", "SIP", "debit", 2000.0, yesterday, "Mutual Funds").await;
+
+        let Json(analysis) = get_analysis(State(app_state(&pool)), CurrentUser(uid))
+            .await
+            .expect("get_analysis");
+        // Only `today` had a non-investment debit, so avg_daily_spend = 1000 / 1 = 1000
+        assert!((analysis.avg_daily_spend - 1000.0).abs() < 0.001, "avg_daily_spend={}", analysis.avg_daily_spend);
+        assert!((analysis.month_comparison.this_month - 1000.0).abs() < 0.001, "this_month={}", analysis.month_comparison.this_month);
+
+        let Json(detail) = get_analytics_detail(
+            State(app_state(&pool)),
+            CurrentUser(uid),
+            Query(DetailQuery { category: None, month: None, payee: None }),
+        )
+        .await
+        .expect("get_analytics_detail");
+        assert!((detail.total_spent - 1000.0).abs() < 0.001);
+        assert_eq!(detail.top_payees.len(), 1);
+        assert_eq!(detail.top_payees[0].description, "GROCERIES");
+
+        let Json(highlights) = get_analytics_highlights(State(app_state(&pool)), CurrentUser(uid))
+            .await
+            .expect("get_analytics_highlights");
+        assert_eq!(highlights.biggest_expense.unwrap().description, "GROCERIES");
+        assert_eq!(highlights.top_payee.unwrap().description, "GROCERIES");
+        assert!((highlights.best_savings_month.unwrap().1 - 80.0).abs() < 0.001);
+
+        let Json(explore) = get_analytics_explore(
+            State(app_state(&pool)),
+            CurrentUser(uid),
+            Query(AnalyticsQuery {
+                from: None,
+                to: None,
+                group_by: Some("month".into()),
+                dimension: Some("net".into()),
+                category: None,
+                bank: None,
+                direction: None,
+                compare: None,
+            }),
+        )
+        .await
+        .expect("get_analytics_explore");
+        assert!((explore.series.total - 4000.0).abs() < 0.001, "net total={}", explore.series.total);
+    }
 }

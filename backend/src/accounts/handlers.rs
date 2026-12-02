@@ -32,13 +32,17 @@ pub async fn create_account(
         return Err(AppError::BadRequest("Label and identifier are required".into()));
     }
 
+    let identifier = req.identifier.trim();
+    let mut tx = state.db.begin().await?;
+    crate::db::set_current_user(&mut *tx, user_id).await?;
+
     let account = sqlx::query_as::<_, UserAccount>(
         "INSERT INTO user_accounts (user_id, label, identifier) VALUES ($1, $2, $3) RETURNING id, user_id, label, identifier",
     )
     .bind(user_id)
     .bind(req.label.trim())
-    .bind(req.identifier.trim())
-    .fetch_one(&state.db)
+    .bind(identifier)
+    .fetch_one(&mut *tx)
     .await
     .map_err(|e| {
         if let sqlx::Error::Database(ref db) = e {
@@ -48,6 +52,21 @@ pub async fn create_account(
         }
         AppError::BadRequest("Failed to create account".into())
     })?;
+
+    if identifier.chars().count() >= 3 {
+        sqlx::query(
+            "UPDATE transactions SET is_transfer = true, version = version + 1, rev = rev + 1, updated_at = NOW() \
+             WHERE user_id = $1 AND NOT deleted AND NOT is_transfer AND NOT transfer_override \
+               AND position(upper($2) IN upper(description || ' ' || raw_description)) > 0",
+        )
+        .bind(user_id)
+        .bind(identifier)
+        .execute(&mut *tx)
+        .await
+        .map_err(|_| AppError::BadRequest("Failed to backfill account transfers".into()))?;
+    }
+
+    tx.commit().await?;
 
     Ok(Json(account))
 }

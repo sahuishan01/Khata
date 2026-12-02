@@ -57,7 +57,7 @@ class SmsImportTest {
         assertFalse(Gson().toJson(decoded).contains("user_edited"))
     }
 
-    @Test fun bothSidesOfACardRepaymentAreTransfers() {
+    @Test fun bothSidesOfACardRepaymentUseBackendTransferClassification() {
         val messages = listOf(
             body,
             "Your payment of INR 500 has been received towards your HDFC credit card on 18/10/26. Ref 2234567890",
@@ -66,8 +66,8 @@ class SmsImportTest {
         for (message in messages) {
             val parsed = SmsParser.parse(message, "VM-HDFCBK")!!
             val row = SmsImport.transaction(parsed, message, "VM-HDFCBK", timestamp, queued)
-            assertTrue(message, row.isTransfer)
-            assertEquals("Transfer", row.category)
+            assertFalse(message, row.isTransfer)
+            assertEquals("Uncategorized", row.category)
             assertEquals("2026-10-18", row.txnDate)
             assertEquals("2026-10-18", row.valueDate)
         }
@@ -83,7 +83,10 @@ class SmsImportTest {
             "Credit card payment failed",
             "Credit card payment due on 01/11/26",
             "Insurance settlement credited Rs 500",
-        )) assertFalse(description, CardTransfers.isRepayment(description, "debit"))
+        )) {
+            val parsed = SmsParser.parse(description, "VM-HDFCBK")
+            if (parsed != null) assertFalse(description, parsed.isTransfer)
+        }
     }
 
     @Test fun rescanningRepairsAnExistingSmsWithoutChangingItsIdentityOrOtherEdits() {
@@ -98,7 +101,7 @@ class SmsImportTest {
         assertEquals(7L, repaired.baseRev)
         assertEquals(original.updatedAt, repaired.updatedAt)
         assertEquals("2026-10-18", repaired.valueDate)
-        assertTrue(repaired.isTransfer)
+        assertFalse(repaired.isTransfer)
         assertTrue(repaired.dirty)
         assertEquals("UPDATE", repaired.pendingOp)
         assertEquals(repaired, SmsImport.repair(repaired, parsed, body, timestamp))
@@ -120,7 +123,7 @@ class SmsImportTest {
         assertEquals(original.description, repaired.description)
         assertEquals(original.clientId, repaired.clientId)
         assertEquals(original.amount, repaired.amount, 0.0)
-        assertTrue(repaired.isTransfer)
+        assertFalse(repaired.isTransfer)
         assertEquals("2026-10-18", repaired.valueDate)
         assertEquals(SmsSaveResult.UNCHANGED, SmsImport.queue(dao, parsed, body, "VM-HDFCBK", timestamp, queued))
     }
@@ -224,7 +227,6 @@ class SmsImportTest {
     @Test fun bankCardSettlementAndReceiptShareACardKeyWithoutTreatingCredPurchasesAsRepayments() {
         val receipt = "Payment of INR 7777 received for HDFC Bank Card XX1234 on 15/10/26"
         val confirmation = "Payment of INR 7777 credited to HDFC Bank Card ending 1234 on 15/10/26"
-        for (text in listOf(receipt, confirmation)) assertTrue(CardTransfers.isRepayment(text, "credit"))
         val first = SmsSource.from(receipt, timestamp, queued, "credit", "HDFC")
         val later = SmsSource.from(confirmation, timestamp, queued, "credit", "HDFC")
         assertEquals("card_receipt", first.paymentRole)
@@ -232,9 +234,9 @@ class SmsImportTest {
         assertNotNull(first.cardAccountKey)
         assertEquals(first.cardAccountKey, later.cardAccountKey)
         assertNotEquals(first.cardAccountKey, SmsSource.from(confirmation.replace("1234", "9876"), timestamp, queued, "credit", "HDFC").cardAccountKey)
-        assertFalse(CardTransfers.isRepayment("INR 7777 debited to CRED Club", "debit"))
-        assertFalse(CardTransfers.isRepayment("Payment refund credited to HDFC Bank Card XX1234", "credit"))
-        assertFalse(CardTransfers.isRepayment("Payment received for HDFC debit card XX1234", "credit"))
+        assertNull(SmsSource.from("INR 7777 debited to CRED Club", timestamp, queued, "debit", "HDFC").paymentRole)
+        assertNull(SmsSource.from("Payment refund credited to HDFC Bank Card XX1234", timestamp, queued, "credit", "HDFC").paymentRole)
+        assertNull(SmsSource.from("Payment received for HDFC debit card XX1234", timestamp, queued, "credit", "HDFC").paymentRole)
     }
 
 }
