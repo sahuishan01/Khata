@@ -30,9 +30,14 @@ Before changing the version number, verify the previous build through GitHub CLI
 
 After verifying the previous build succeeded, auto-update the version number stored here and create the next release tag. The current version is defined by the latest git tag matching `v*`.
 
-Current release version: `v0.45.45` (pending CI).
+Current release version: `v0.45.46`.
 
-`v0.45.45` removes the `khaata2.algosculptor.com` URL from Android `build.gradle.kts`
+`v0.45.46` adds PDF zoom (`−`/reset/`+`), Full/Split pane toggle, and Open in Tab
+on Web (`UploadPage.tsx`), plus pinch-to-zoom, double-tap zoom, horizontal/vertical
+panning, `−`/reset/`+`, Full/Split toggle, and higher-DPI `PdfRenderer` scaling on
+Android (`UploadCompareDialog.kt`).
+
+`v0.45.45` (CI `46880882601` passed) removes the `khaata2.algosculptor.com` URL from Android `build.gradle.kts`
 (plus VPS Caddy & `.env`), adds `source_rows` to `UploadResponse`, and adds
 side-by-side PDF & Excel/CSV comparison with inline Edit/Repayment/Delete/Confirm
 during upload on both Web (`UploadPage.tsx`) and Android (`UploadCompareDialog.kt`).

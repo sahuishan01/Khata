@@ -79,6 +79,8 @@ export function UploadPage() {
   const [lastFileName, setLastFileName] = useState<string>('')
   const [compareOnUpload, setCompareOnUpload] = useState(true)
   const [showCompare, setShowCompare] = useState(false)
+  const [pdfZoom, setPdfZoom] = useState(1)
+  const [expandPdf, setExpandPdf] = useState(false)
   const [editingIdx, setEditingIdx] = useState<number | null>(null)
   const [editDraft, setEditDraft] = useState<{ txn_date: string; description: string; amount: string; direction: string }>({ txn_date: '', description: '', amount: '', direction: 'debit' })
 
@@ -156,7 +158,7 @@ export function UploadPage() {
   const [savePw, setSavePw] = useState(true)
 
   const upload = async (file: File, password?: string) => {
-    setLoading(true); setError(''); setResult(null); setShowCompare(false)
+    setLoading(true); setError(''); setResult(null); setShowCompare(false); setPdfZoom(1); setExpandPdf(false)
     setLastFileName(file.name)
     const isPdf = file.name.toLowerCase().endsWith('.pdf')
     if (isPdf) {
@@ -261,7 +263,7 @@ export function UploadPage() {
   const saveEmailConfig = async () => {
     if (!emailInput) return
     if (!appPasswordInput && !hasExistingKey) return
-    setLoading(true); setError(''); setResult(null); setShowCompare(false)
+    setLoading(true); setError(''); setResult(null); setShowCompare(false); setPdfZoom(1); setExpandPdf(false)
     try {
       const { data } = await api.put('/ingest/email/config', {
         email_address: emailInput,
@@ -403,7 +405,8 @@ export function UploadPage() {
                     Confirm &amp; Close
                   </button>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, flex: 1, minHeight: 0 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: expandPdf ? '1fr' : '1fr 1fr', gap: 12, flex: 1, minHeight: 0 }}>
+                  {!expandPdf && (
                   <div style={{ background: 'var(--surface)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', overflow: 'auto', padding: 12 }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
@@ -523,12 +526,51 @@ export function UploadPage() {
                       </tbody>
                     </table>
                   </div>
+                  )}
                   {lastPdfUrl ? (
-                    <iframe
-                      src={lastPdfUrl}
-                      title="PDF Preview"
-                      style={{ width: '100%', height: '100%', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', background: '#fff' }}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', background: 'var(--surface)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', overflow: 'hidden', minHeight: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 10px', borderBottom: '1px solid var(--hairline)', background: 'var(--surface-2)', fontSize: 12 }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-2)' }}>PDF Document</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <button
+                            type="button"
+                            onClick={() => setPdfZoom(z => Math.max(1, +(z - 0.25).toFixed(2)))}
+                            disabled={pdfZoom <= 1}
+                            style={{ padding: '2px 8px', fontSize: 12, borderRadius: 4, border: '1px solid var(--hairline)', background: 'var(--surface)', cursor: pdfZoom <= 1 ? 'default' : 'pointer', opacity: pdfZoom <= 1 ? 0.5 : 1 }}
+                          >−</button>
+                          <button
+                            type="button"
+                            onClick={() => setPdfZoom(1)}
+                            title="Reset zoom"
+                            style={{ padding: '2px 6px', fontSize: 11, borderRadius: 4, border: '1px solid var(--hairline)', background: 'var(--surface)', cursor: 'pointer', minWidth: 46 }}
+                          >{Math.round(pdfZoom * 100)}%</button>
+                          <button
+                            type="button"
+                            onClick={() => setPdfZoom(z => Math.min(3, +(z + 0.25).toFixed(2)))}
+                            disabled={pdfZoom >= 3}
+                            style={{ padding: '2px 8px', fontSize: 12, borderRadius: 4, border: '1px solid var(--hairline)', background: 'var(--surface)', cursor: pdfZoom >= 3 ? 'default' : 'pointer', opacity: pdfZoom >= 3 ? 0.5 : 1 }}
+                          >+</button>
+                          <button
+                            type="button"
+                            onClick={() => setExpandPdf(v => !v)}
+                            style={{ padding: '2px 8px', fontSize: 11, borderRadius: 4, border: '1px solid var(--hairline)', background: 'var(--surface)', cursor: 'pointer' }}
+                          >{expandPdf ? 'Split' : 'Full'}</button>
+                          <a
+                            href={lastPdfUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{ padding: '2px 8px', fontSize: 11, borderRadius: 4, border: '1px solid var(--hairline)', background: 'var(--surface)', color: 'var(--text-1)', textDecoration: 'none' }}
+                          >Open</a>
+                        </div>
+                      </div>
+                      <div style={{ flex: 1, overflow: 'auto', background: '#fff', minHeight: 0 }}>
+                        <iframe
+                          src={lastPdfUrl}
+                          title="PDF Preview"
+                          style={{ width: `${pdfZoom * 100}%`, height: `${pdfZoom * 100}%`, minHeight: '100%', border: 'none', display: 'block' }}
+                        />
+                      </div>
+                    </div>
                   ) : (
                     <div style={{ background: 'var(--surface)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', overflow: 'auto', padding: 12 }}>
                       <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 8 }}>
