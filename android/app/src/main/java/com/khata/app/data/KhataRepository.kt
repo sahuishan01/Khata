@@ -82,7 +82,8 @@ class KhataRepository @Inject constructor(
         part: MultipartBody.Part,
         password: okhttp3.RequestBody? = null,
         savePassword: okhttp3.RequestBody? = null,
-    ) = api.uploadStatement(part, password, savePassword)
+    ): UploadStatementResponse = api.uploadStatement(part, password, savePassword)
+    suspend fun getTxn(id: String): TxnRow = api.getTxn(id)
     suspend fun clearAllData() = api.clearAllData()
 
     suspend fun getEmailConfig(): UserEmailConfigResponse? = api.getEmailConfig()

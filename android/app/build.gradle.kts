@@ -34,7 +34,7 @@ android {
         versionName = System.getenv("GITHUB_REF_NAME")?.removePrefix("v") ?: "1.0"
 
         val apiBaseUrl = providers.environmentVariable("KHATA_API_BASE_URL")
-            .orElse("https://khaata2.algosculptor.com").get()
+            .orElse("https://khata.algosculptor.com").get()
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 

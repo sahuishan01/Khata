@@ -30,6 +30,15 @@ pub struct ParsedTxnPreview {
     pub bank_ref: Option<String>,
 }
 
+#[derive(Debug, Serialize, Clone)]
+pub struct SourceRowPreview {
+    pub txn_date: String,
+    pub description: String,
+    pub debit: Option<f64>,
+    pub credit: Option<f64>,
+    pub balance: Option<f64>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct UploadResponse {
     pub bank_detected: String,
@@ -39,6 +48,7 @@ pub struct UploadResponse {
     pub skipped_duplicates: usize,
     pub warnings: Vec<String>,
     pub transactions: Vec<ParsedTxnPreview>,
+    pub source_rows: Vec<SourceRowPreview>,
 }
 
 #[derive(Debug, Default, Clone)]

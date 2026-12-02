@@ -127,6 +127,8 @@ fun KhataNavHost(themeManager: ThemeManager, pendingShortcut: ShortcutAction? = 
     val showBottomBar = authState.isLoggedIn && currentDestination?.route != null && bottomNavItems.any { currentDestination?.route?.startsWith(it.route) == true }
 
     var uploadResult by remember { mutableStateOf<String?>(null) }
+    var autoOpenCompare by remember { mutableStateOf(true) }
+    val uploadReview by viewModel.uploadReview.collectAsState()
     var pdfPasswordPrompt by remember { mutableStateOf(false) }
     var pdfPasswordWrong by remember { mutableStateOf(false) }
 
@@ -139,7 +141,7 @@ fun KhataNavHost(themeManager: ThemeManager, pendingShortcut: ShortcutAction? = 
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
-    ) { uri: Uri? -> uri?.let { viewModel.uploadStatement(context, it) { r -> uploadResult = r } } }
+    ) { uri: Uri? -> uri?.let { viewModel.uploadStatement(context, it, autoOpenCompare = autoOpenCompare) { r -> uploadResult = r } } }
 
     if (pdfPasswordPrompt) {
         var pw by remember { mutableStateOf("") }
@@ -171,7 +173,7 @@ fun KhataNavHost(themeManager: ThemeManager, pendingShortcut: ShortcutAction? = 
                 TextButton(enabled = pw.isNotBlank(), onClick = {
                     pdfPasswordPrompt = false
                     val uri = viewModel.lastUploadUri
-                    if (uri != null) viewModel.uploadStatement(context, uri, pw, save) { r -> uploadResult = r }
+                    if (uri != null) viewModel.uploadStatement(context, uri, pw, save, autoOpenCompare) { r -> uploadResult = r }
                 }) { Text("Unlock") }
             },
             dismissButton = { TextButton(onClick = { pdfPasswordPrompt = false; uploadResult = null }) { Text("Cancel") } },
@@ -257,7 +259,30 @@ fun KhataNavHost(themeManager: ThemeManager, pendingShortcut: ShortcutAction? = 
                 navController.navigate(Screen.Transactions.route)
             }) }
 
-            composable(Screen.Upload.route) { CombinedUploadScreen(resultMessage = uploadResult?.takeUnless { it.startsWith("PASSWORD_") }, onPickFile = { filePickerLauncher.launch("*/*") }, onClearResult = { uploadResult = null }, onClearAllData = { viewModel.clearAllData { msg -> uploadResult = msg } }, onAddTxn = { viewModel.createTxn(it) }, onSaveGmail = { req, cb -> viewModel.saveEmailConfig(req, cb) }, onLoadGmailConfig = { cb -> viewModel.loadEmailConfig(cb) }, onLoadLatestRun = { cb -> viewModel.latestEmailRun(cb) }, onSyncNow = { cb -> viewModel.startEmailSync(cb) }, onScanSms = { cb -> viewModel.scanSmsInbox(context, cb) }, smsProgress = smsProgress, deviceSyncStatus = deviceSyncStatus, smsDecisionStatus = smsDecisionStatus) }
+            composable(Screen.Upload.route) {
+                CombinedUploadScreen(
+                    resultMessage = uploadResult?.takeUnless { it.startsWith("PASSWORD_") },
+                    onPickFile = { filePickerLauncher.launch("*/*") },
+                    onClearResult = { uploadResult = null; viewModel.dismissUploadReview() },
+                    onClearAllData = { viewModel.clearAllData { msg -> uploadResult = msg } },
+                    onAddTxn = { viewModel.createTxn(it) },
+                    onSaveGmail = { req, cb -> viewModel.saveEmailConfig(req, cb) },
+                    onLoadGmailConfig = { cb -> viewModel.loadEmailConfig(cb) },
+                    onLoadLatestRun = { cb -> viewModel.latestEmailRun(cb) },
+                    onSyncNow = { cb -> viewModel.startEmailSync(cb) },
+                    onScanSms = { cb -> viewModel.scanSmsInbox(context, cb) },
+                    smsProgress = smsProgress,
+                    deviceSyncStatus = deviceSyncStatus,
+                    smsDecisionStatus = smsDecisionStatus,
+                    autoOpenCompare = autoOpenCompare,
+                    onToggleAutoOpenCompare = { autoOpenCompare = it },
+                    uploadReview = uploadReview,
+                    onMarkCompareOpened = { viewModel.markUploadCompareOpened() },
+                    onToggleUploadTransfer = { idx, id, isTransfer -> viewModel.toggleUploadTxnTransfer(idx, id, isTransfer) },
+                    onEditUploadTxn = { idx, id, d, desc, amt, dir -> viewModel.editUploadTxn(idx, id, d, desc, amt, dir) },
+                    onDeleteUploadTxn = { idx, id -> viewModel.deleteUploadTxn(idx, id) },
+                )
+            }
 
             composable(Screen.Transactions.route) {
                 val filterState by viewModel.txnFilterState.collectAsState()

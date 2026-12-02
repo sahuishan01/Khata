@@ -30,7 +30,12 @@ Before changing the version number, verify the previous build through GitHub CLI
 
 After verifying the previous build succeeded, auto-update the version number stored here and create the next release tag. The current version is defined by the latest git tag matching `v*`.
 
-Current release version: `v0.45.44` (pending CI).
+Current release version: `v0.45.45` (pending CI).
+
+`v0.45.45` removes the `khaata2.algosculptor.com` URL from Android `build.gradle.kts`
+(plus VPS Caddy & `.env`), adds `source_rows` to `UploadResponse`, and adds
+side-by-side PDF & Excel/CSV comparison with inline Edit/Repayment/Delete/Confirm
+during upload on both Web (`UploadPage.tsx`) and Android (`UploadCompareDialog.kt`).
 
 `v0.45.44` fixes `create_txn` SQL parameter binding, excludes investment categories
 consistently across `get_analysis`/`get_analytics_detail`/`get_analytics_highlights`,

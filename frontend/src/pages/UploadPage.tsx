@@ -42,6 +42,13 @@ interface ImportResult {
     is_transfer?: boolean
     bank_ref?: string | null
   }[]
+  source_rows?: {
+    txn_date: string
+    description: string
+    debit?: number | null
+    credit?: number | null
+    balance?: number | null
+  }[]
 }
 
 const runSummary = (r: EmailSyncRun) =>
@@ -69,6 +76,8 @@ export function UploadPage() {
   }
   const [result, setResult] = useState<ImportResult | null>(null)
   const [lastPdfUrl, setLastPdfUrl] = useState<string | null>(null)
+  const [lastFileName, setLastFileName] = useState<string>('')
+  const [compareOnUpload, setCompareOnUpload] = useState(true)
   const [showCompare, setShowCompare] = useState(false)
   const [editingIdx, setEditingIdx] = useState<number | null>(null)
   const [editDraft, setEditDraft] = useState<{ txn_date: string; description: string; amount: string; direction: string }>({ txn_date: '', description: '', amount: '', direction: 'debit' })
@@ -148,7 +157,9 @@ export function UploadPage() {
 
   const upload = async (file: File, password?: string) => {
     setLoading(true); setError(''); setResult(null); setShowCompare(false)
-    if (file.name.toLowerCase().endsWith('.pdf')) {
+    setLastFileName(file.name)
+    const isPdf = file.name.toLowerCase().endsWith('.pdf')
+    if (isPdf) {
       setLastPdfUrl(prev => { if (prev) URL.revokeObjectURL(prev); return URL.createObjectURL(file) })
     } else {
       setLastPdfUrl(prev => { if (prev) URL.revokeObjectURL(prev); return null })
@@ -159,6 +170,9 @@ export function UploadPage() {
     try {
       const { data } = await api.post('/ingest/upload', fd)
       setResult(data)
+      if (compareOnUpload && data?.transactions?.length && (isPdf || data?.source_rows?.length)) {
+        setShowCompare(true)
+      }
       setPendingFile(null); setPwPrompt(null); setPwInput('')
     } catch (e: unknown) {
       const err = e as { response?: { status?: number; data?: { error?: string; code?: string } }; message?: string }
@@ -317,6 +331,10 @@ export function UploadPage() {
               <p style={{ color: 'var(--text)', fontWeight: 500, fontSize: 14, marginBottom: 2 }}>{loading ? 'Uploading…' : 'Upload bank statement'}</p>
               <p className="text-muted" style={{ fontSize: 12 }}>{loading ? 'Please wait…' : 'PDF, CSV or Excel · drag & drop or click'}</p>
             </div>
+            <label className="flex items-center gap-2 mt-3" style={{ fontSize: 12, color: 'var(--text-2)', cursor: 'pointer', userSelect: 'none' }}>
+              <input type="checkbox" checked={compareOnUpload} onChange={e => setCompareOnUpload(e.target.checked)} />
+              <span>Compare fetched values with PDF / Excel side-by-side after upload</span>
+            </label>
             {result && !parseFailed && !result.type && (
               <div style={{ marginTop: 14, padding: '12px 16px', background: 'var(--surface-2)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-md)' }}>
                 <div className="flex items-center justify-between" style={{ flexWrap: 'wrap', gap: 8 }}>
@@ -325,14 +343,14 @@ export function UploadPage() {
                     <span><strong>{result.bank_detected}</strong> — {result.rows_parsed} rows parsed (<strong>{result.inserted} new</strong>, {result.skipped_duplicates} duplicates)</span>
                   </div>
                   <div className="flex items-center gap-2">
-                    {lastPdfUrl && result?.transactions && result.transactions.length > 0 && (
+                    {(lastPdfUrl || (result.source_rows && result.source_rows.length > 0)) && result?.transactions && result.transactions.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setShowCompare(true)}
                         className="btn btn-primary btn-sm"
                         style={{ fontSize: 12, padding: '5px 12px' }}
                       >
-                        Compare PDF &amp; Transactions ({result.transactions.length})
+                        Compare &amp; Confirm ({result.transactions.length})
                       </button>
                     )}
                     <button
@@ -353,7 +371,7 @@ export function UploadPage() {
                 <span>{result.warnings.join(' ')}</span>
               </div>
             ) : null}
-            {showCompare && lastPdfUrl && result?.transactions?.length ? (
+            {showCompare && (lastPdfUrl || (result?.source_rows && result.source_rows.length > 0)) && result?.transactions?.length ? (
               <div
                 style={{
                   position: 'fixed',
@@ -366,22 +384,23 @@ export function UploadPage() {
                 }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                  <strong style={{ color: 'var(--text)', fontSize: 16 }}>
-                    Side-by-Side Comparison — {result.bank_detected} ({result.transactions.length} rows)
+                  <strong style={{ color: '#fff', fontSize: 16 }}>
+                    Side-by-Side Comparison — {result.bank_detected} ({result.transactions.length} rows){lastFileName ? ` · ${lastFileName}` : ''}
                   </strong>
                   <button
                     type="button"
                     onClick={() => setShowCompare(false)}
                     style={{
-                      background: 'var(--surface-2)',
-                      color: 'var(--text)',
-                      border: '1px solid var(--hairline)',
+                      background: 'var(--brand, #6C5CE7)',
+                      color: '#fff',
+                      border: 'none',
                       borderRadius: 'var(--r-md)',
-                      padding: '6px 12px',
+                      padding: '6px 14px',
+                      fontWeight: 600,
                       cursor: 'pointer',
                     }}
                   >
-                    Close
+                    Confirm &amp; Close
                   </button>
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, flex: 1, minHeight: 0 }}>
@@ -504,11 +523,49 @@ export function UploadPage() {
                       </tbody>
                     </table>
                   </div>
-                  <iframe
-                    src={lastPdfUrl}
-                    title="PDF Preview"
-                    style={{ width: '100%', height: '100%', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', background: '#fff' }}
-                  />
+                  {lastPdfUrl ? (
+                    <iframe
+                      src={lastPdfUrl}
+                      title="PDF Preview"
+                      style={{ width: '100%', height: '100%', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', background: '#fff' }}
+                    />
+                  ) : (
+                    <div style={{ background: 'var(--surface)', border: '1px solid var(--hairline)', borderRadius: 'var(--r-lg)', overflow: 'auto', padding: 12 }}>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-2)', marginBottom: 8 }}>
+                        Source Excel / CSV Rows ({result.source_rows?.length ?? 0})
+                      </div>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                        <thead>
+                          <tr style={{ borderBottom: '1px solid var(--hairline)', color: 'var(--text-2)', textAlign: 'left' }}>
+                            <th style={{ padding: '6px 8px' }}>#</th>
+                            <th style={{ padding: '6px 8px' }}>Date</th>
+                            <th style={{ padding: '6px 8px' }}>Description</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Debit</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Credit</th>
+                            <th style={{ padding: '6px 8px', textAlign: 'right' }}>Balance</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(result.source_rows ?? []).map((sr, i) => (
+                            <tr key={i} style={{ borderBottom: '1px solid var(--hairline)' }}>
+                              <td style={{ padding: '6px 8px', color: 'var(--text-muted)' }}>{i + 1}</td>
+                              <td className="mono" style={{ padding: '6px 8px', whiteSpace: 'nowrap' }}>{sr.txn_date}</td>
+                              <td style={{ padding: '6px 8px' }}>{sr.description}</td>
+                              <td className="mono" style={{ padding: '6px 8px', textAlign: 'right', color: sr.debit ? 'var(--expense)' : 'var(--text-muted)' }}>
+                                {sr.debit != null ? `₹${sr.debit.toFixed(2)}` : '—'}
+                              </td>
+                              <td className="mono" style={{ padding: '6px 8px', textAlign: 'right', color: sr.credit ? 'var(--income)' : 'var(--text-muted)' }}>
+                                {sr.credit != null ? `₹${sr.credit.toFixed(2)}` : '—'}
+                              </td>
+                              <td className="mono" style={{ padding: '6px 8px', textAlign: 'right', color: 'var(--text-2)' }}>
+                                {sr.balance != null ? `₹${sr.balance.toFixed(2)}` : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               </div>
             ) : null}

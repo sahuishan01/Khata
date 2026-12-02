@@ -226,6 +226,17 @@ pub async fn upload_handler(
 
         tx.commit().await?;
 
+        let source_rows: Vec<super::models::SourceRowPreview> = raw_rows
+            .iter()
+            .map(|r| super::models::SourceRowPreview {
+                txn_date: r.txn_date.clone(),
+                description: r.description.clone(),
+                debit: r.debit,
+                credit: r.credit,
+                balance: r.balance,
+            })
+            .collect();
+
         let txns = normalize(raw_rows, user_id, stmt_id, profile, "default");
         let normalized = txns.len();
 
@@ -238,6 +249,7 @@ pub async fn upload_handler(
                 skipped_duplicates: 0,
                 warnings: warnings.clone(),
                 transactions: Vec::new(),
+                source_rows,
             }));
         }
 
@@ -264,6 +276,7 @@ pub async fn upload_handler(
                     bank_ref: t.bank_ref.clone(),
                 })
                 .collect(),
+            source_rows,
         }))
     }
 }

@@ -41,6 +41,7 @@ interface KhataApi {
         @Query("search") search: String? = null,
     ): TxnListResponse
     @GET("api/txns/categories") suspend fun listCategories(): List<String>
+    @GET("api/txns/{id}") suspend fun getTxn(@Path("id") id: String): TxnRow
     @POST("api/txns") suspend fun createTxn(@Body body: CreateTxnReq): TxnRow
     @PUT("api/txns/{id}") suspend fun updateTxn(@Path("id") id: String, @Body body: UpdateTxnReq): TxnRow
     @PATCH("api/txns/{id}/transfer") suspend fun toggleTransfer(@Path("id") id: String, @Body body: ToggleTransferReq): MessageResponse
@@ -74,7 +75,7 @@ interface KhataApi {
         @Part file: MultipartBody.Part,
         @Part("password") password: RequestBody? = null,
         @Part("save_password") savePassword: RequestBody? = null,
-    ): Map<String, Any>
+    ): UploadStatementResponse
     @HTTP(method = "DELETE", path = "api/ingest/clear", hasBody = true) suspend fun clearAllData(@Body body: Map<String, Boolean> = mapOf("confirm" to true)): MessageResponse
 
     @GET("api/ingest/email/config") suspend fun getEmailConfig(): UserEmailConfigResponse?

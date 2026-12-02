@@ -31,6 +31,13 @@ data class RulesUiState(val rules: List<CategoryRule> = emptyList(), val isLoadi
 data class BudgetsUiState(val budgets: List<Budget> = emptyList(), val status: List<BudgetStatus> = emptyList(), val isLoading: Boolean = false, val error: String? = null)
 data class PortfolioUiState(val snapshot: NetWorthSnapshot? = null, val isLoading: Boolean = false, val error: String? = null)
 data class CategoriesUiState(val list: List<Category> = emptyList(), val isLoading: Boolean = false, val error: String? = null)
+data class UploadReviewState(
+    val fileName: String,
+    val isPdf: Boolean,
+    val fileUri: Uri,
+    val response: UploadStatementResponse,
+    val autoOpenCompare: Boolean = true,
+)
 
 @HiltViewModel
 @OptIn(kotlinx.coroutines.FlowPreview::class)
@@ -63,6 +70,9 @@ class MainViewModel @Inject constructor(
     private val _chatState = MutableStateFlow(ChatUiState()); val chatState: StateFlow<ChatUiState> = _chatState.asStateFlow()
     private val _usersState = MutableStateFlow(UsersUiState()); val usersState: StateFlow<UsersUiState> = _usersState.asStateFlow()
     private val _accountsState = MutableStateFlow(AccountsUiState()); val accountsState: StateFlow<AccountsUiState> = _accountsState.asStateFlow()
+    private val _uploadReview = MutableStateFlow<UploadReviewState?>(null); val uploadReview: StateFlow<UploadReviewState?> = _uploadReview.asStateFlow()
+    fun dismissUploadReview() { _uploadReview.value = null }
+    fun markUploadCompareOpened() { _uploadReview.value = _uploadReview.value?.copy(autoOpenCompare = false) }
     private val _rulesState = MutableStateFlow(RulesUiState()); val rulesState: StateFlow<RulesUiState> = _rulesState.asStateFlow()
     private val _budgetsState = MutableStateFlow(BudgetsUiState()); val budgetsState: StateFlow<BudgetsUiState> = _budgetsState.asStateFlow()
     private val _portfolioState = MutableStateFlow(PortfolioUiState()); val portfolioState: StateFlow<PortfolioUiState> = _portfolioState.asStateFlow()
@@ -320,6 +330,7 @@ class MainViewModel @Inject constructor(
         uri: Uri,
         password: String? = null,
         savePassword: Boolean = true,
+        autoOpenCompare: Boolean = true,
         onResult: (String) -> Unit,
     ) { viewModelScope.launch { try {
         lastUploadUri = uri
@@ -334,9 +345,21 @@ class MainViewModel @Inject constructor(
         } else null
         val res = repository.uploadStatement(part, pwPart, savePart)
         lastUploadUri = null
-        val bank = (res["bank_detected"] as? String)?.takeIf { it.isNotBlank() } ?: "Statement"
-        val inserted = (res["inserted"] as? Number)?.toInt() ?: 0
-        val warnings = (res["warnings"] as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
+        val isPdf = name.lowercase().endsWith(".pdf")
+        if (res.transactions.isNotEmpty() && (isPdf || res.sourceRows.isNotEmpty())) {
+            _uploadReview.value = UploadReviewState(
+                fileName = name,
+                isPdf = isPdf,
+                fileUri = uri,
+                response = res,
+                autoOpenCompare = autoOpenCompare,
+            )
+        } else {
+            _uploadReview.value = null
+        }
+        val bank = res.bankDetected.takeIf { it.isNotBlank() } ?: "Statement"
+        val inserted = res.inserted
+        val warnings = res.warnings
         val summary = "$bank: $inserted new transactions imported" + if (warnings.isNotEmpty()) " (${warnings.joinToString(" ")})" else ""
         onResult(summary)
     } catch (e: retrofit2.HttpException) {
@@ -349,6 +372,67 @@ class MainViewModel @Inject constructor(
             else -> onResult("Error: ${msg ?: e.message()}")
         }
     } catch (e: Exception) { onResult("Error: ${e.message}") } }}
+
+    fun toggleUploadTxnTransfer(idx: Int, id: String?, isTransfer: Boolean) {
+        viewModelScope.launch {
+            if (id != null) {
+                runCatching { repository.toggleTransfer(id, isTransfer) }
+            }
+            _uploadReview.value = _uploadReview.value?.let { rev ->
+                val updated = rev.response.transactions.mapIndexed { i, row ->
+                    if (i == idx) row.copy(isTransfer = isTransfer) else row
+                }
+                rev.copy(response = rev.response.copy(transactions = updated))
+            }
+        }
+    }
+
+    fun editUploadTxn(idx: Int, id: String?, txnDate: String, description: String, amount: Double, direction: String) {
+        viewModelScope.launch {
+            if (id != null) {
+                runCatching {
+                    val curr = repository.getTxn(id)
+                    repository.updateTxn(
+                        id,
+                        UpdateTxnReq(
+                            baseRev = curr.rev,
+                            txnDate = txnDate,
+                            valueDate = txnDate,
+                            description = description,
+                            amount = amount,
+                            direction = direction,
+                            category = curr.category,
+                            bank = curr.bank,
+                            bankRef = curr.bankRef.orEmpty(),
+                            balance = curr.balance,
+                            isTransfer = curr.isTransfer,
+                            notes = curr.notes,
+                        ),
+                    )
+                }.onFailure {
+                    runCatching { repository.updateTitle(id, description) }
+                }
+            }
+            _uploadReview.value = _uploadReview.value?.let { rev ->
+                val updated = rev.response.transactions.mapIndexed { i, row ->
+                    if (i == idx) row.copy(txnDate = txnDate, description = description, amount = amount, direction = direction) else row
+                }
+                rev.copy(response = rev.response.copy(transactions = updated))
+            }
+        }
+    }
+
+    fun deleteUploadTxn(idx: Int, id: String?) {
+        viewModelScope.launch {
+            if (id != null) {
+                runCatching { repository.excludeDuplicate(id) }
+            }
+            _uploadReview.value = _uploadReview.value?.let { rev ->
+                val updated = rev.response.transactions.filterIndexed { i, _ -> i != idx }
+                rev.copy(response = rev.response.copy(transactions = updated))
+            }
+        }
+    }
 
     /**
      * Backfill: read the SMS inbox, parse bank transaction texts and queue any

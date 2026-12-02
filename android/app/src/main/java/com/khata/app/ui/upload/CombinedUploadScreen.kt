@@ -52,6 +52,13 @@ fun CombinedUploadScreen(
     smsProgress: SmsImportProgress = SmsImportProgress(),
     deviceSyncStatus: @Composable () -> Unit = {},
     smsDecisionStatus: @Composable () -> Unit = {},
+    autoOpenCompare: Boolean = true,
+    onToggleAutoOpenCompare: (Boolean) -> Unit = {},
+    uploadReview: com.khata.app.viewmodel.UploadReviewState? = null,
+    onMarkCompareOpened: () -> Unit = {},
+    onToggleUploadTransfer: (Int, String?, Boolean) -> Unit = { _, _, _ -> },
+    onEditUploadTxn: (Int, String?, String, String, Double, String) -> Unit = { _, _, _, _, _, _ -> },
+    onDeleteUploadTxn: (Int, String?) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("khata_ui", Context.MODE_PRIVATE) }
@@ -60,11 +67,27 @@ fun CombinedUploadScreen(
         tab = next
         prefs.edit().putInt("upload_tab", next).apply()
     }
-    LaunchedEffect(resultMessage, tab) {
-        if (!resultMessage.isNullOrBlank()) {
+    var showCompare by remember { mutableStateOf(false) }
+    LaunchedEffect(uploadReview?.autoOpenCompare) {
+        if (uploadReview?.autoOpenCompare == true) {
+            showCompare = true
+            onMarkCompareOpened()
+        }
+    }
+    LaunchedEffect(resultMessage, tab, uploadReview) {
+        if (!resultMessage.isNullOrBlank() && uploadReview == null) {
             kotlinx.coroutines.delay(3000)
             onClearResult()
         }
+    }
+    if (showCompare && uploadReview != null) {
+        UploadCompareDialog(
+            review = uploadReview,
+            onDismiss = { showCompare = false },
+            onToggleTransfer = onToggleUploadTransfer,
+            onEditTxn = onEditUploadTxn,
+            onDeleteTxn = onDeleteUploadTxn,
+        )
     }
     var showClearDialog by remember { mutableStateOf(false) }
     var clearConfirmText by remember { mutableStateOf("") }
@@ -108,11 +131,25 @@ fun CombinedUploadScreen(
                             Spacer(Modifier.height(8.dp)); Text("Tap to select a file"); Text("CSV, XLS, XLSX, PDF", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                        Checkbox(checked = autoOpenCompare, onCheckedChange = onToggleAutoOpenCompare)
+                        Text("Compare fetched values with PDF / Excel side-by-side", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     resultMessage?.let { msg ->
                         Spacer(Modifier.height(12.dp))
                         Surface(shape = MaterialTheme.shapes.medium, color = if (msg.startsWith("Error")) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer) { Text(msg, modifier = Modifier.padding(12.dp), fontSize = 13.sp) }
                         if (msg.startsWith("Error")) CopyButton(msg, "Copy error")
-                        else { Spacer(Modifier.height(4.dp)); TextButton(onClick = onClearResult) { Text("Dismiss") } }
+                        else {
+                            Spacer(Modifier.height(6.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (uploadReview != null && uploadReview.response.transactions.isNotEmpty()) {
+                                    Button(onClick = { showCompare = true }, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                                        Text("Compare & Confirm (${uploadReview.response.transactions.size})", fontSize = 12.sp)
+                                    }
+                                }
+                                TextButton(onClick = onClearResult) { Text("Dismiss") }
+                            }
+                        }
                     }
 
                     Spacer(Modifier.height(20.dp))

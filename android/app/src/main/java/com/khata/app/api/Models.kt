@@ -180,6 +180,35 @@ fun TxnRow.toLocal() = com.khata.app.data.LocalTransaction(
     smsSource = this.smsSource?.let { com.google.gson.Gson().toJson(it) },
 )
 
+data class ParsedTxnPreview(
+    val id: String? = null,
+    @SerializedName("txn_date") val txnDate: String = "",
+    val description: String = "",
+    val amount: Double = 0.0,
+    val direction: String = "debit",
+    @SerializedName("is_transfer") val isTransfer: Boolean = false,
+    @SerializedName("bank_ref") val bankRef: String? = null,
+)
+
+data class SourceRowPreview(
+    @SerializedName("txn_date") val txnDate: String = "",
+    val description: String = "",
+    val debit: Double? = null,
+    val credit: Double? = null,
+    val balance: Double? = null,
+)
+
+data class UploadStatementResponse(
+    @SerializedName("bank_detected") val bankDetected: String = "",
+    @SerializedName("rows_parsed") val rowsParsed: Int = 0,
+    val normalized: Int = 0,
+    val inserted: Int = 0,
+    @SerializedName("skipped_duplicates") val skippedDuplicates: Int = 0,
+    val warnings: List<String> = emptyList(),
+    val transactions: List<ParsedTxnPreview> = emptyList(),
+    @SerializedName("source_rows") val sourceRows: List<SourceRowPreview> = emptyList(),
+)
+
 data class UserEmailConfigResponse(
     @SerializedName("email_address") val emailAddress: String,
     @SerializedName("imap_server") val imapServer: String,
