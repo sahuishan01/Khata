@@ -46,6 +46,7 @@ interface KhataApi {
     @PUT("api/txns/{id}") suspend fun updateTxn(@Path("id") id: String, @Body body: UpdateTxnReq): TxnRow
     @PATCH("api/txns/{id}/transfer") suspend fun toggleTransfer(@Path("id") id: String, @Body body: ToggleTransferReq): MessageResponse
     @POST("api/txns/{id}/duplicate") suspend fun excludeDuplicate(@Path("id") id: String): MessageResponse
+    @DELETE("api/txns/{id}") suspend fun deleteTxn(@Path("id") id: String): MessageResponse
     @POST("api/txns/{id}/restore") suspend fun restoreDuplicate(@Path("id") id: String): MessageResponse
     @PATCH("api/txns/{id}/notes") suspend fun updateNotes(@Path("id") id: String, @Body body: UpdateNotesReq): MessageResponse
     @PATCH("api/txns/{id}/description") suspend fun updateDescription(@Path("id") id: String, @Body body: UpdateDescriptionReq): MessageResponse

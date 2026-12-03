@@ -111,12 +111,27 @@ pub async fn exclude_duplicate(
     Ok(Json(serde_json::json!({"message":"Duplicate excluded. The matching transaction is still included."})))
 }
 
+/// User-initiated soft delete. Unlike `exclude_duplicate` it needs no matching
+/// record; the row becomes a synced tombstone and `restore` undoes it.
+pub async fn delete_txn(
+    State(state): State<AppState>, CurrentUser(user_id): CurrentUser, Path(txn_id): Path<Uuid>,
+) -> Result<Json<serde_json::Value>, AppError> {
+    let mut tx = state.db.begin().await?;
+    crate::db::set_current_user(&mut *tx, user_id).await?;
+    let result = sqlx::query("UPDATE transactions SET deleted=true,duplicate_reason='user_deleted',rev=rev+1,version=version+1,updated_at=now() WHERE id=$1 AND user_id=$2 AND NOT deleted")
+        .bind(txn_id).bind(user_id).execute(&mut *tx).await?;
+    if result.rows_affected() == 0 { return Err(AppError::NotFound); }
+    tx.commit().await?;
+    tracing::info!(%user_id, %txn_id, "Deleted transaction");
+    Ok(Json(serde_json::json!({"message":"Transaction deleted"})))
+}
+
 pub async fn restore_duplicate(
     State(state): State<AppState>, CurrentUser(user_id): CurrentUser, Path(txn_id): Path<Uuid>,
 ) -> Result<Json<serde_json::Value>, AppError> {
     let mut tx = state.db.begin().await?;
     crate::db::set_current_user(&mut *tx, user_id).await?;
-    let result = sqlx::query("UPDATE transactions SET duplicate_of=NULL,deleted=false,duplicate_override=true,duplicate_reason=NULL,rev=rev+1,version=version+1,updated_at=now() WHERE id=$1 AND user_id=$2 AND duplicate_of IS NOT NULL")
+    let result = sqlx::query("UPDATE transactions SET duplicate_of=NULL,deleted=false,duplicate_override=true,duplicate_reason=NULL,rev=rev+1,version=version+1,updated_at=now() WHERE id=$1 AND user_id=$2 AND (duplicate_of IS NOT NULL OR duplicate_reason='user_deleted')")
         .bind(txn_id).bind(user_id).execute(&mut *tx).await?;
     if result.rows_affected() == 0 { return Err(AppError::NotFound); }
     tx.commit().await?;

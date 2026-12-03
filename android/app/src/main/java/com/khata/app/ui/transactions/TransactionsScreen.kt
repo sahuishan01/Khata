@@ -88,6 +88,7 @@ fun TransactionsScreen(
     onUpdateCategory: ((String, String) -> Unit)? = null,
     lastExcludedDuplicateId: String? = null,
     onExcludeDuplicate: (String) -> Unit = {},
+    onDeleteTransaction: (String) -> Unit = {},
     onRestoreDuplicate: () -> Unit = {},
     deviceSyncStatus: @Composable () -> Unit = {},
 ) {
@@ -359,7 +360,7 @@ fun TransactionsScreen(
                 Spacer(Modifier.height(8.dp))
 
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(txns, key = { it.id }) { txn -> SwipeToDeleteRow(onDelete = { onExcludeDuplicate(txn.id) }) { TransactionCard(txn = txn, allCategories = categories, onToggleTransfer = onToggleTransfer, onUpdateNotes = onUpdateNotes, onUpdateTransaction = onUpdateTransaction, onUpdateCategory = onUpdateCategory, onExcludeDuplicate = onExcludeDuplicate) } }
+                    items(txns, key = { it.id }) { txn -> SwipeToDeleteRow(onDelete = { onDeleteTransaction(txn.id) }) { TransactionCard(txn = txn, allCategories = categories, onToggleTransfer = onToggleTransfer, onUpdateNotes = onUpdateNotes, onUpdateTransaction = onUpdateTransaction, onUpdateCategory = onUpdateCategory, onExcludeDuplicate = onExcludeDuplicate, onDeleteTransaction = onDeleteTransaction) } }
                     item(key = "pagination") {
                         when {
                             isLoadingMore -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
@@ -420,7 +421,8 @@ private fun TransactionCard(
     onUpdateNotes: (String, String) -> Unit,
     onUpdateTransaction: suspend (String, UpdateTxnReq) -> String?,
     onUpdateCategory: ((String, String) -> Unit)? = null,
-    onExcludeDuplicate: (String) -> Unit = {}
+    onExcludeDuplicate: (String) -> Unit = {},
+    onDeleteTransaction: (String) -> Unit = {}
 ) {
     var showNotes by remember { mutableStateOf(false) }
     var notesText by remember { mutableStateOf(txn.notes) }
@@ -524,7 +526,7 @@ private fun TransactionCard(
                             )
                             DropdownMenuItem(
                                 text = { Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) },
-                                onClick = { showOverflow = false; onExcludeDuplicate(txn.id) },
+                                onClick = { showOverflow = false; onDeleteTransaction(txn.id) },
                                 leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) }
                             )
                             DropdownMenuItem(

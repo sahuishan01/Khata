@@ -37,6 +37,7 @@ class KhataRepository @Inject constructor(
     suspend fun listTxns(page: Int = 1, category: String? = null, sortBy: String = "date", sortDir: String = "desc", from: String? = null, to: String? = null, duplicatesOnly: Boolean = false, search: String? = null): TxnListResponse =
         api.listTxns(page = page, perPage = 50, category = category, sortBy = sortBy, sortDir = sortDir, from = from, to = to, duplicatesOnly = duplicatesOnly, search = search)
     suspend fun excludeDuplicate(id: String) = api.excludeDuplicate(id)
+    suspend fun deleteTxn(id: String) = api.deleteTxn(id)
     suspend fun restoreDuplicate(id: String) = api.restoreDuplicate(id)
     suspend fun listCategories(): List<String> = api.listCategories()
     suspend fun createTxn(req: CreateTxnReq) = api.createTxn(req)

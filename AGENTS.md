@@ -30,7 +30,11 @@ Before changing the version number, verify the previous build through GitHub CLI
 
 After verifying the previous build succeeded, auto-update the version number stored here and create the next release tag. The current version is defined by the latest git tag matching `v*`.
 
-Current release version: `v0.45.47`.
+Current release version: `v0.45.48`.
+
+`v0.45.48` fixes swipe/Delete on transactions: new `DELETE /txns/:id` soft-deletes any
+row (v0.45.47 wrongly reused the duplicate-review endpoint, which failed without a matching
+record); Undo uses `/restore`, which now also restores `user_deleted` rows. No migration.
 
 `v0.45.47` adds swipe-left delete (with Undo) on Web and Android transactions, auto-marks
 credit card bill payments/receipts as transfers (migration `0042_card_payment_sms.sql`:

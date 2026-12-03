@@ -218,7 +218,7 @@ export function TransactionsPage() {
   const deleteTxn = async (t: TxnRow) => {
     setDuplicateBusy(true)
     try {
-      await api.post(`/txns/${t.id}/duplicate`)
+      await api.delete(`/txns/${t.id}`)
       setUndoDuplicateId(t.id)
       await fetchPage(loadedPage.current)
     } catch { setRefreshError('Could not delete the transaction. Refresh and try again.') }

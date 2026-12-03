@@ -1042,3 +1042,29 @@ async fn card_bill_alerts_become_transfers_and_app_confirmation_merges_into_bank
     assert_eq!(rows.iter().filter(|r| r.2).count(), 1, "card-app confirmation merged: {rows:?}");
     assert!(rows[0].2, "the Tata Neu confirmation is the merged row: {rows:?}");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn delete_needs_no_match_is_tenant_scoped_and_can_be_restored(pool: PgPool) {
+    use axum::extract::Path;
+    let app = state(&pool);
+    let (owner, other) = (user(&pool).await, user(&pool).await);
+    handlers::sync_push(State(app.clone()), CurrentUser(owner), Json(vec![op("Lonely coffee", "debit", 12.0)])).await.unwrap();
+    let id: Uuid = {
+        let mut tx = pool.begin().await.unwrap();
+        khata::db::set_current_user(&mut *tx, owner).await.unwrap();
+        let id = sqlx::query_scalar("SELECT id FROM transactions").fetch_one(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap(); id
+    };
+    assert!(handlers::delete_txn(State(app.clone()), CurrentUser(other), Path(id)).await.is_err(), "other tenant must not delete");
+    handlers::delete_txn(State(app.clone()), CurrentUser(owner), Path(id)).await.unwrap();
+    assert!(handlers::delete_txn(State(app.clone()), CurrentUser(owner), Path(id)).await.is_err(), "already deleted");
+    let deleted = |pool: PgPool| async move {
+        let mut tx = pool.begin().await.unwrap();
+        khata::db::set_current_user(&mut *tx, owner).await.unwrap();
+        let d: bool = sqlx::query_scalar("SELECT deleted FROM transactions WHERE id=$1").bind(id).fetch_one(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap(); d
+    };
+    assert!(deleted(pool.clone()).await);
+    handlers::restore_duplicate(State(app), CurrentUser(owner), Path(id)).await.unwrap();
+    assert!(!deleted(pool.clone()).await);
+}

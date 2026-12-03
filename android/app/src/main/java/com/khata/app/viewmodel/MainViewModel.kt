@@ -205,6 +205,12 @@ class MainViewModel @Inject constructor(
         val f = _txnFilterState.value; loadTransactions(f.sortBy, f.sortDir, f.category, f.from, f.to, f.preset)
         refreshDashboard()
     } catch (_: Exception) { _txnState.value = _txnState.value.copy(error = "Could not exclude duplicate. Refresh and retry.") } } }
+    fun deleteTransaction(id: String) { viewModelScope.launch { try {
+        repository.deleteTxn(id)
+        _lastExcludedDuplicateId.value = id
+        val f = _txnFilterState.value; loadTransactions(f.sortBy, f.sortDir, f.category, f.from, f.to, f.preset)
+        refreshDashboard()
+    } catch (_: Exception) { _txnState.value = _txnState.value.copy(error = "Could not delete transaction. Refresh and retry.") } } }
     fun restoreDuplicate() { viewModelScope.launch { try {
         val id = _lastExcludedDuplicateId.value ?: return@launch
         repository.restoreDuplicate(id)

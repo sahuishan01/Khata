@@ -306,6 +306,7 @@ fun KhataNavHost(themeManager: ThemeManager, pendingShortcut: ShortcutAction? = 
                     onFilterChange = viewModel::updateTxnFilter,
                     lastExcludedDuplicateId = lastExcludedDuplicateId,
                     onExcludeDuplicate = viewModel::excludeDuplicate,
+                    onDeleteTransaction = viewModel::deleteTransaction,
                     onRestoreDuplicate = viewModel::restoreDuplicate,
                     onLoad = { s, d, c, f, t, p ->
                         viewModel.loadTransactions(s, d, c, f, t, p)
