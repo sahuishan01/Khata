@@ -30,7 +30,12 @@ Before changing the version number, verify the previous build through GitHub CLI
 
 After verifying the previous build succeeded, auto-update the version number stored here and create the next release tag. The current version is defined by the latest git tag matching `v*`.
 
-Current release version: `v0.45.46`.
+Current release version: `v0.45.47`.
+
+`v0.45.47` adds swipe-left delete (with Undo) on Web and Android transactions, auto-marks
+credit card bill payments/receipts as transfers (migration `0042_card_payment_sms.sql`:
+fee wording, "Sent … To … Credit Card", SMS body read from `notes`), and merges the card-app
+"bill payment successful" alert into the bank debit.
 
 `v0.45.46` adds PDF zoom (`−`/reset/`+`), Full/Split pane toggle, and Open in Tab
 on Web (`UploadPage.tsx`), plus pinch-to-zoom, double-tap zoom, horizontal/vertical

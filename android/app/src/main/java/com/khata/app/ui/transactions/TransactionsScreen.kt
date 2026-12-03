@@ -209,7 +209,7 @@ fun TransactionsScreen(
         }
         if (lastExcludedDuplicateId != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Duplicate excluded.", style = MaterialTheme.typography.bodySmall)
+                Text("Transaction removed.", style = MaterialTheme.typography.bodySmall)
                 TextButton(onClick = onRestoreDuplicate) { Text("Undo") }
             }
         }
@@ -359,7 +359,7 @@ fun TransactionsScreen(
                 Spacer(Modifier.height(8.dp))
 
                 LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(txns, key = { it.id }) { txn -> TransactionCard(txn = txn, allCategories = categories, onToggleTransfer = onToggleTransfer, onUpdateNotes = onUpdateNotes, onUpdateTransaction = onUpdateTransaction, onUpdateCategory = onUpdateCategory, onExcludeDuplicate = onExcludeDuplicate) }
+                    items(txns, key = { it.id }) { txn -> SwipeToDeleteRow(onDelete = { onExcludeDuplicate(txn.id) }) { TransactionCard(txn = txn, allCategories = categories, onToggleTransfer = onToggleTransfer, onUpdateNotes = onUpdateNotes, onUpdateTransaction = onUpdateTransaction, onUpdateCategory = onUpdateCategory, onExcludeDuplicate = onExcludeDuplicate) } }
                     item(key = "pagination") {
                         when {
                             isLoadingMore -> Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(24.dp)) }
@@ -389,6 +389,27 @@ fun TransactionsScreen(
             }
         }
     }
+}
+
+/** Swipe a transaction row left to delete it; the Undo banner restores it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeToDeleteRow(onDelete: () -> Unit, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(confirmValueChange = { value ->
+        if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+        false // snap back; the row leaves the list once the server state refreshes
+    })
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error, RoundedCornerShape(12.dp)).padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) { Text("Delete", color = MaterialTheme.colorScheme.onError, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
+        },
+        content = { content() }
+    )
 }
 
 @Composable
@@ -500,6 +521,11 @@ private fun TransactionCard(
                                 text = { Text(if (txn.isTransfer) "Remove transfer" else "Mark transfer", fontSize = 12.sp) },
                                 onClick = { onToggleTransfer(txn.id, !txn.isTransfer); showOverflow = false },
                                 leadingIcon = { Icon(Icons.Default.Repeat, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) },
+                                onClick = { showOverflow = false; onExcludeDuplicate(txn.id) },
+                                leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.error) }
                             )
                             DropdownMenuItem(
                                 text = { Text("Notes", fontSize = 12.sp) },

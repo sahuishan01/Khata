@@ -214,6 +214,38 @@ export function TransactionsPage() {
     } catch { setRefreshError('Could not restore the transaction. Please retry.') }
     finally { setDuplicateBusy(false) }
   }
+  // Swipe-left (touch) or the Delete button removes a transaction; Undo restores it.
+  const deleteTxn = async (t: TxnRow) => {
+    setDuplicateBusy(true)
+    try {
+      await api.post(`/txns/${t.id}/duplicate`)
+      setUndoDuplicateId(t.id)
+      await fetchPage(loadedPage.current)
+    } catch { setRefreshError('Could not delete the transaction. Refresh and try again.') }
+    finally { setDuplicateBusy(false); setSwipe(null) }
+  }
+  const swipeStart = useRef<{ id: string; x: number; y: number } | null>(null)
+  const [swipe, setSwipe] = useState<{ id: string; dx: number } | null>(null)
+  const SWIPE_OPEN = 88
+  const onSwipeStart = (id: string, e: React.TouchEvent) => {
+    swipeStart.current = { id, x: e.touches[0].clientX, y: e.touches[0].clientY }
+  }
+  const onSwipeMove = (id: string, e: React.TouchEvent) => {
+    const s0 = swipeStart.current
+    if (!s0 || s0.id !== id) return
+    const dx = e.touches[0].clientX - s0.x
+    const dy = e.touches[0].clientY - s0.y
+    if (Math.abs(dy) > Math.abs(dx)) return
+    setSwipe({ id, dx: Math.max(-SWIPE_OPEN, Math.min(0, dx)) })
+  }
+  const onSwipeEnd = (id: string) => {
+    swipeStart.current = null
+    setSwipe(cur => (cur && cur.id === id && cur.dx <= -SWIPE_OPEN / 2 ? { id, dx: -SWIPE_OPEN } : null))
+  }
+  const deleteAction = (t: TxnRow) => (
+    <button className="btn btn-danger btn-sm" disabled={duplicateBusy}
+      onClick={e => { e.stopPropagation(); void deleteTxn(t) }}>Delete</button>
+  )
   const duplicateAction = (t: TxnRow) => t.possible_duplicate && (
     <button className="btn btn-secondary btn-sm" disabled={duplicateBusy}
       onClick={e => { e.stopPropagation(); void excludeDuplicate(t) }}>Exclude duplicate…</button>
@@ -238,7 +270,7 @@ export function TransactionsPage() {
         Possible duplicates
       </label>
       {duplicatesOnly && <p role="status" className="text-muted">Suggestions include matching records and card payment confirmations linked to a CRED debit. Repeated payments may be legitimate. Expand a row to exclude only a confirmed duplicate.</p>}
-      {undoDuplicateId && <p role="status">Duplicate excluded. <button className="btn btn-secondary btn-sm" disabled={duplicateBusy} onClick={() => void undoDuplicate()}>Undo</button></p>}
+      {undoDuplicateId && <p role="status">Transaction removed. <button className="btn btn-secondary btn-sm" disabled={duplicateBusy} onClick={() => void undoDuplicate()}>Undo</button></p>}
       {/* Header */}
       <div className="flex items-center justify-between mb-4" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div className="flex items-center gap-3" style={{ flexWrap: 'wrap' }}>
@@ -449,7 +481,14 @@ export function TransactionsPage() {
           {/* Mobile card list */}
           <div className="panel" style={{ padding: 0, overflow: 'hidden' }} id="txn-cards">
             {list.data.map(t => (
-              <div key={t.id} onClick={() => setExpandedId(expandedId === t.id ? null : t.id)} style={{ cursor: 'pointer' }}>
+              <div key={t.id} style={{ position: 'relative', overflow: 'hidden' }}>
+              <button className="btn btn-danger" aria-label={`Delete ${t.description}`} disabled={duplicateBusy}
+                onClick={e => { e.stopPropagation(); void deleteTxn(t) }}
+                style={{ position: 'absolute', right: 0, top: 0, bottom: 0, width: SWIPE_OPEN, borderRadius: 0 }}>Delete</button>
+              <div onClick={() => { if (swipe?.id === t.id) { setSwipe(null); return } setExpandedId(expandedId === t.id ? null : t.id) }}
+                onTouchStart={e => onSwipeStart(t.id, e)} onTouchMove={e => onSwipeMove(t.id, e)} onTouchEnd={() => onSwipeEnd(t.id)}
+                style={{ cursor: 'pointer', position: 'relative', background: 'var(--surface)', touchAction: 'pan-y',
+                  transform: `translateX(${swipe?.id === t.id ? swipe.dx : 0}px)`, transition: swipeStart.current ? 'none' : 'transform 160ms ease' }}>
                 <div style={{
                   display: 'flex', alignItems: 'flex-start', gap: 10,
                   padding: '12px 14px', borderBottom: expandedId !== t.id ? '1px solid var(--hairline)' : 'none',
@@ -494,10 +533,11 @@ export function TransactionsPage() {
                     </div>
                   </div>
                 </div>
+              </div>
                 {expandedId === t.id && (
                   <div style={{ padding: '8px 14px 12px', background: 'var(--surface-2)', borderBottom: '1px solid var(--hairline)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '4px 16px', fontSize: 12 }}>
                     {duplicateAction(t)}
-                    <div style={{ gridColumn: '1 / -1' }}>{editTransactionAction(t)}</div>
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 8 }}>{editTransactionAction(t)}{deleteAction(t)}</div>
                     <div style={{ gridColumn: '1 / -1', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{t.description}</div>
                     <div><span style={{ color: 'var(--text-muted)' }}>Transaction date: </span><span>{formatDate(t.txn_date)}</span></div>
                     <div><span style={{ color: 'var(--text-muted)' }}>Value date: </span><span>{formatDate(t.value_date)}</span></div>

@@ -62,6 +62,10 @@ async fn repayment_policy_preserves_purchases_refunds_fees_and_income(pool: PgPo
         ("Insurance settlement", "credit", false, false),
         ("SALARY NEFT", "credit", false, false),
         ("UPI payment to friend", "debit", false, false),
+        ("Your HDFC Credit Card bill payment of Rs. 34919.00 is successful. Total amount paid: Rs. 34919.00 including convenience fee (if any).", "debit", false, true),
+        ("DEAR HDFCBANK CARDMEMBER, PAYMENT OF Rs. 34919.00 RECEIVED TOWARDS YOUR CREDIT CARD ENDING WITH 7239", "credit", false, true),
+        ("Sent Rs.34919.00 From HDFC Bank A/C *3621 To Tata Payments Credit Card On 03/12/26", "debit", false, true),
+        ("Paid Rs.500 to AMAZON using credit card", "debit", false, false),
     ];
     for (description, direction, card, expected) in cases {
         let actual: bool = sqlx::query_scalar("SELECT is_card_repayment($1,$2,$3)")
@@ -1005,4 +1009,36 @@ async fn explicit_resolution_returns_revisions_after_deferred_reconciliation(poo
     for acknowledgement in accepted {
         assert_eq!(acknowledgement.server_rev, rows.iter().find(|r| r.client_id == Some(acknowledgement.client_id)).unwrap().rev);
     }
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn card_bill_alerts_become_transfers_and_app_confirmation_merges_into_bank_debit(pool: PgPool) {
+    let app = state(&pool);
+    let owner = user(&pool).await;
+    let received = chrono::DateTime::parse_from_rfc3339("2026-10-20T04:00:00Z").unwrap().timestamp_millis();
+    let bodies = [
+        ("debit", "Your HDFC Credit Card bill payment of Rs. 34919.00 is successful. Total amount paid: Rs. 34919.00 including convenience fee (if any). Click on the link for more details: https://m.tneu.in/TATANU/gNkzfTd – Tata Neu"),
+        ("credit", "DEAR HDFCBANK CARDMEMBER, PAYMENT OF Rs. 34919.00 RECEIVED TOWARDS YOUR CREDIT CARD ENDING WITH 7239 ON 3-12-2026.YOUR AVAILABLE LIMIT IS RS. 102194.53"),
+        ("debit", "Sent Rs.34919.00\nFrom HDFC Bank A/C *3621\nTo Tata Payments Credit Card\nOn 03/12/26\nRef 670371324022\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808"),
+    ];
+    let mut ops = vec![];
+    for (i, (direction, body)) in bodies.iter().enumerate() {
+        let mut row = op("Auto-captured via SMS (HDFC)", direction, 34919.0);
+        row.notes = Some((*body).into());
+        let mut source = serde_json::to_value(sms_source(received + i as i64 * 60_000, false).0).unwrap();
+        source["body_hash"] = serde_json::json!(format!("{:x}", i + 1).repeat(64));
+        row.sms_source = Some(sqlx::types::Json(serde_json::from_value(source).unwrap()));
+        ops.push(row);
+    }
+    handlers::sync_push(State(app), CurrentUser(owner), Json(ops)).await.unwrap();
+    let mut tx = pool.begin().await.unwrap();
+    khata::db::set_current_user(&mut *tx, owner).await.unwrap();
+    let rows: Vec<(String, bool, bool)> = sqlx::query_as(
+        "SELECT direction, is_transfer, deleted FROM transactions ORDER BY notes LIKE 'Your HDFC%' DESC, direction")
+        .fetch_all(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|r| r.1), "every card-bill alert is a transfer: {rows:?}");
+    assert_eq!(rows.iter().filter(|r| r.2).count(), 1, "card-app confirmation merged: {rows:?}");
+    assert!(rows[0].2, "the Tata Neu confirmation is the merged row: {rows:?}");
 }
